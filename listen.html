@@ -69,6 +69,10 @@
   </header>
   <div id="lines"><div id="empty"></div></div>
   <div id="opts">
+    <label><span data-t="voiceSrcLabel"></span><select id="voiceSrc">
+      <option value="church" data-t="churchVoice"></option>
+      <option value="phone" data-t="phoneVoice"></option>
+    </select></label>
     <label><span data-t="voice"></span><select id="voice"></select></label>
     <label><span data-t="speed"></span> <b id="rateVal"></b><input type="range" id="rate" min="0.75" max="1.25" step="0.05"></label>
     <div class="row">
@@ -94,13 +98,17 @@ const T = {
   en: { connecting: "Connecting…", waiting: "Waiting for the service to start", live: "Live", paused: "Paused for now",
         offline: "Reconnecting…", listen: "🔊 Read aloud", listening: "🔊 Reading aloud (tap to stop)",
         empty: "Translations will appear here.", same: "The speaker is using English now, so no translation is needed.",
-        voice: "Voice", speed: "Speed", test: "Test", switchTo: "Español", testLine: "Welcome. This is how the translation will sound.",
-        noVoice: "This phone has no English voice installed." },
+        speed: "Speed", test: "Test", switchTo: "Español", testLine: "Welcome. This is how the translation will sound.",
+        noVoice: "This phone has no English voice installed.",
+        voiceSrcLabel: "Voice", churchVoice: "Church's natural voice (when available)", phoneVoice: "This phone's voice",
+        voice: "This phone's voice" },
   es: { connecting: "Conectando…", waiting: "Esperando que empiece el servicio", live: "En vivo", paused: "En pausa",
         offline: "Reconectando…", listen: "🔊 Leer en voz alta", listening: "🔊 Leyendo en voz alta (toca para parar)",
         empty: "Las traducciones aparecerán aquí.", same: "El predicador está hablando en español, así que no se necesita traducción.",
-        voice: "Voz", speed: "Velocidad", test: "Probar", switchTo: "English", testLine: "Bienvenidos. Así sonará la traducción.",
-        noVoice: "Este teléfono no tiene una voz en español instalada." },
+        speed: "Velocidad", test: "Probar", switchTo: "English", testLine: "Bienvenidos. Así sonará la traducción.",
+        noVoice: "Este teléfono no tiene una voz en español instalada.",
+        voiceSrcLabel: "Voz", churchVoice: "Voz natural de la iglesia (si está disponible)", phoneVoice: "La voz de este teléfono",
+        voice: "La voz de este teléfono" },
 };
 
 let lang = store.get("listenLang", null);
@@ -119,7 +127,7 @@ function choose(l) {
   $("lines").querySelectorAll(".line").forEach(el => el.remove());
   drawListen(); drawStatus(); fillVoices(); showSameNote();
 }
-$("switchLang").onclick = () => { speechSynthesis.cancel(); queued = 0; choose(lang === "en" ? "es" : "en"); };
+$("switchLang").onclick = () => { stopAll(); choose(lang === "en" ? "es" : "en"); };
 
 // ---------- captions ----------
 const MAX = 8;
@@ -152,11 +160,32 @@ function showSameNote() {
 // ---------- live data ----------
 onValue(ref(db, ".info/connected"), s => { connected = !!s.val(); drawStatus(); });
 onValue(ref(db, "live/state"), s => { state = s.val(); drawStatus(); showSameNote(); });
+// Each new sentence joins the playback queue in order. If the booth is sending the church's
+// natural voice, the sentence waits (up to 8 seconds) for its clip, otherwise it uses this phone's voice.
+const clips = {};
+const pendingByKey = {};
 onChildAdded(query(ref(db, "live/lines"), limitToLast(3)), s => {
-  const v = s.val();
+  const v = s.val(), key = s.key;
   if (!lang || !v || v.lang !== lang) return;
   addLine(v.text);
-  if (reading && (v.ts || 0) > joinedAt - 2000) speak(v.text);
+  if (!reading || (v.ts || 0) < joinedAt - 2000) return;
+  const item = { text: v.text, ready: true };
+  if (v.voice && churchVoice()) {
+    if (key in clips) item.b64 = clips[key];
+    else {
+      item.ready = false; pendingByKey[key] = item;
+      item.timer = setTimeout(() => { delete pendingByKey[key]; item.ready = true; pump(); }, 8000);
+    }
+  }
+  enqueue(item);
+});
+onChildAdded(query(ref(db, "live/audio"), limitToLast(3)), s => {
+  const v = s.val(), key = s.key;
+  if (!v || v.lang !== lang) return;
+  const item = pendingByKey[key];
+  if (!item) { clips[key] = v.b64; return; }
+  clearTimeout(item.timer); delete pendingByKey[key];
+  item.b64 = v.b64; item.ready = true; pump();
 });
 onValue(ref(db, "live/partial"), s => {
   const v = s.val();
@@ -195,18 +224,55 @@ const drawRate = () => $("rateVal").textContent = Math.round($("rate").value * 1
 drawRate();
 $("rate").oninput = e => { store.set("listenRate", parseFloat(e.target.value)); drawRate(); };
 
-let queued = 0;
-function speak(text) {
-  if (!("speechSynthesis" in window)) return;
+// ---------- playback ----------
+const player = new Audio();
+let queue = [], busy = false;
+const churchVoice = () => store.get("voiceSrc", "church") !== "phone";
+function enqueue(item) {
+  queue.push(item);
+  // If we fall more than three sentences behind the speaker, skip ahead instead of lagging further
+  if (queue.length > 3) queue.splice(0, queue.length - 3);
+  pump();
+}
+function pump() {
+  if (busy || !queue.length || !queue[0].ready || !reading) return;
+  const it = queue.shift();
+  busy = true;
+  let finished = false;
+  const done = () => { if (finished) return; finished = true; busy = false; pump(); };
+  if (it.b64) {
+    player.src = "data:audio/mpeg;base64," + it.b64;
+    player.playbackRate = parseFloat($("rate").value) || 1;
+    player.onended = done;
+    player.onerror = () => phoneSpeak(it.text, done);
+    player.play().catch(() => phoneSpeak(it.text, done));
+  } else phoneSpeak(it.text, done);
+}
+function phoneSpeak(text, done) {
+  if (!("speechSynthesis" in window)) { done && done(); return; }
   const u = new SpeechSynthesisUtterance(text);
   const v = speechSynthesis.getVoices().find(v => v.name === $("voice").value) || voicesFor(lang)[0];
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang === "es" ? "es-MX" : "en-US";
   u.rate = parseFloat($("rate").value) || 1;
-  // If we fall more than two sentences behind the speaker, skip ahead instead of lagging further
-  if (queued >= 3) { speechSynthesis.cancel(); queued = 0; }
-  queued++;
-  u.onend = u.onerror = () => { queued = Math.max(0, queued - 1); };
+  if (done) {
+    u.onend = u.onerror = done;
+    setTimeout(done, 4000 + text.length * 120); // some phones never fire onend
+  }
   speechSynthesis.speak(u);
+}
+function stopAll() {
+  queue = []; busy = false;
+  try { player.pause(); } catch {}
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+}
+// A very short silent sound, played on the tap, so the phone allows audio afterwards
+function silentWav() {
+  const n = 800, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+  const w = (o, str) => [...str].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); d.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); d.setUint32(16, 16, true);
+  d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, 8000, true); d.setUint32(28, 16000, true);
+  d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, "data"); d.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
 }
 
 // Phones only allow speech after a tap, so reading starts from this button
@@ -221,11 +287,17 @@ document.addEventListener("visibilitychange", () => { if (reading && document.vi
 function drawListen() { $("listenBtn").textContent = reading ? t("listening") : t("listen"); $("listenBtn").classList.toggle("on", reading); }
 $("listenBtn").onclick = () => {
   reading = !reading;
-  if (reading) { joinedAt = Date.now(); fillVoices(); speak(" "); keepAwake(true); }
-  else { speechSynthesis.cancel(); queued = 0; keepAwake(false); }
+  if (reading) {
+    joinedAt = Date.now(); fillVoices();
+    player.src = silentWav(); player.play().catch(() => {});
+    if ("speechSynthesis" in window) phoneSpeak(" ");
+    keepAwake(true);
+  } else { stopAll(); keepAwake(false); }
   drawListen();
 };
-$("test").onclick = () => { speechSynthesis.cancel(); queued = 0; speak(t("testLine")); };
+$("test").onclick = () => { stopAll(); phoneSpeak(t("testLine")); };
+$("voiceSrc").value = store.get("voiceSrc", "church");
+$("voiceSrc").onchange = e => store.set("voiceSrc", e.target.value);
 $("optsBtn").onclick = () => { $("opts").classList.toggle("open"); fillVoices(); };
 
 let size = store.get("listenSize", 26);

@@ -52,6 +52,12 @@ Listeners only see translations into their language. When the preacher is alread
 
 **Better phone voices:** iPhone → Settings → Accessibility → Spoken Content → Voices → download an **Enhanced** or **Premium** voice in English or Spanish. Android → Settings → search "Text-to-speech" → Google engine → install voice data. Then pick it in the listener page's ⚙ settings.
 
+### Natural ElevenLabs voice on phones
+
+If the booth uses ElevenLabs (below) with **Send this voice to listeners' phones** checked, the booth makes one audio clip per sentence and every phone plays that same clip. ElevenLabs charges per sentence, not per listener. Phones show the text right away and play the clip a second or two later. If a clip doesn't arrive within 8 seconds, or the monthly limit is reached, phones read the sentence with their own voice instead. Listeners can choose "This phone's voice" in the listener page's ⚙ settings.
+
+Data use: clips are small (about 4 KB per second of speech), but every phone downloads every clip. With about 50 listeners, a weekly service stays inside Firebase's free monthly download allowance (10 GB). With much larger audiences, check **Firebase console → Realtime Database → Usage**.
+
 ## Optional: natural voices with ElevenLabs
 
 For a much more human voice (including your own cloned voice), the read-aloud can use ElevenLabs instead of Chrome's free voices. Captions stay free either way.

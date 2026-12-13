@@ -55,14 +55,25 @@ const ok = () => authorized && $("liveOn").checked;
 let lastPartial = 0;
 
 window.live = {
-  async final(lang, text, src) {
-    if (!ok()) return;
+  // Returns the line's key so a voice clip can follow it
+  async final(lang, text, src, withVoice) {
+    if (!ok()) return null;
     try {
-      const r = await push(ref(db, "live/lines"), { lang, text, src, ts: serverTimestamp() });
+      const r = await push(ref(db, "live/lines"), { lang, text, src, voice: !!withVoice, ts: serverTimestamp() });
       await set(ref(db, "live/partial"), null);
       sentKeys.push(r.key);
-      while (sentKeys.length > KEEP) remove(ref(db, "live/lines/" + sentKeys.shift())).catch(() => {});
-    } catch (e) { console.warn("live send failed", e); }
+      while (sentKeys.length > KEEP) {
+        const old = sentKeys.shift();
+        remove(ref(db, "live/lines/" + old)).catch(() => {});
+        remove(ref(db, "live/audio/" + old)).catch(() => {});
+      }
+      return r.key;
+    } catch (e) { console.warn("live send failed", e); return null; }
+  },
+  // The natural-voice clip for a line (base64 mp3), or null if it couldn't be made
+  audio(key, lang, b64) {
+    if (!ok()) return;
+    set(ref(db, "live/audio/" + key), { lang, b64: b64 || "", ts: serverTimestamp() }).catch((e) => console.warn("audio send failed", e));
   },
   partial(lang, text) {
     if (!ok() || Date.now() - lastPartial < 900) return;
@@ -71,7 +82,9 @@ window.live = {
   },
   state(on, speaker) {
     if (!authorized) return;
-    set(ref(db, "live/state"), { on: on && $("liveOn").checked, speaker, ts: serverTimestamp() }).catch(() => {});
+    set(ref(db, "live/state"), {
+      on: on && $("liveOn").checked, speaker, voice: !!(window.phonesVoiceOn && window.phonesVoiceOn()), ts: serverTimestamp(),
+    }).catch(() => {});
   },
 };
 

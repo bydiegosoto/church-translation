@@ -130,6 +130,7 @@
       <button id="elLoad" type="button">Load my voices</button><br><br>
       <label>English voice: <select id="elVoiceEn"></select></label><br><br>
       <label>Spanish voice: <select id="elVoiceEs"></select></label><br><br>
+      <label><input type="checkbox" id="elPhones"> Send this voice to listeners' phones</label><br><br>
       <label>Monthly limit: <input type="number" id="elCap" min="0" step="1000" style="width:100px"> characters</label><br>
       <span class="hint" id="elUsage"></span>
       <p class="hint">The key is saved only on this laptop and never published. When the monthly limit is reached, it switches to the free Chrome voice. 18,000 characters fits ElevenLabs' free plan.</p>
@@ -318,6 +319,9 @@
   $("elKey").addEventListener("change", e => { store.set("elKey", e.target.value.trim()); loadElVoices(); });
   $("elCap").addEventListener("change", e => { store.set("elCap", parseInt(e.target.value) || 0); drawElUsage(); });
   ["elVoiceEn", "elVoiceEs"].forEach(id => $(id).addEventListener("change", e => store.set(id, e.target.value)));
+  $("elPhones").checked = store.get("elPhones", true);
+  $("elPhones").addEventListener("change", e => { store.set("elPhones", e.target.checked); window.dispatchEvent(new Event("live-toggle")); });
+  $("engine").addEventListener("change", () => window.dispatchEvent(new Event("live-toggle")));
 
   async function loadElVoices() {
     const key = $("elKey").value.trim();
@@ -353,21 +357,46 @@
     return key && $("elVoiceEn").value && used + text.length <= cap;
   }
 
-  // Sentences are fetched as soon as they're ready and played back in order
-  const elQueue = [];
-  let elPlaying = false;
-  function elevenSpeak(lang, text) {
+  // One ElevenLabs request per sentence. The same clip is used for this laptop and for every phone,
+  // so credits are spent once per sentence no matter how many people listen.
+  const elCache = new Map();
+  function elFetch(lang, text) {
+    const k = lang + "|" + text;
+    if (elCache.has(k)) return elCache.get(k);
     const voice = $(lang === "es" ? "elVoiceEs" : "elVoiceEn").value || $("elVoiceEn").value;
-    const item = { lang, text, audio: null, failed: false };
-    item.ready = fetch(`${EL_API}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_64`, {
+    const p = fetch(`${EL_API}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_22050_32`, {
       method: "POST",
       headers: { "xi-api-key": $("elKey").value.trim(), "Content-Type": "application/json" },
       body: JSON.stringify({ text, model_id: "eleven_flash_v2_5", language_code: lang }),
     }).then(async res => {
       if (!res.ok) throw new Error("ElevenLabs error " + res.status + (res.status === 401 ? " (check the key)" : res.status === 429 ? " (too many requests)" : ""));
       store.set(elMonth(), store.get(elMonth(), 0) + text.length); drawElUsage();
-      item.audio = URL.createObjectURL(await res.blob());
-    }).catch(err => { console.warn(err); item.failed = true; setStatus("error", err.message + ". Using the free voice."); });
+      return await res.blob();
+    }).catch(err => { console.warn(err); setStatus("error", err.message + ". Using the free voice."); return null; });
+    elCache.set(k, p);
+    if (elCache.size > 20) elCache.delete(elCache.keys().next().value);
+    return p;
+  }
+  const phonesVoiceOn = () => $("engine").value === "eleven" && $("elPhones").checked;
+  window.phonesVoiceOn = phonesVoiceOn;
+  // Send a finished sentence to phones: text right away, then the natural-voice clip when it's ready
+  async function sendToPhones(lang, text, src) {
+    if (!window.live) return;
+    const withVoice = phonesVoiceOn() && elevenReady(text);
+    const key = await window.live.final(lang, text, src, withVoice);
+    if (!key || !withVoice) return;
+    const blob = await elFetch(lang, text);
+    if (!blob) { window.live.audio(key, lang, null); return; }
+    const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+    window.live.audio(key, lang, b64);
+  }
+
+  // Sentences are fetched as soon as they're ready and played back in order
+  const elQueue = [];
+  let elPlaying = false;
+  function elevenSpeak(lang, text) {
+    const item = { lang, text, audio: null, failed: false };
+    item.ready = elFetch(lang, text).then(blob => { if (blob) item.audio = URL.createObjectURL(blob); else item.failed = true; });
     elQueue.push(item);
     if (elQueue.length > 4) elQueue.splice(0, elQueue.length - 4); // don't fall far behind the speaker
     elPump();
@@ -407,7 +436,7 @@
           try {
             const out = await translate(src, said);
             showFinal(src, out, said);
-            window.live?.final(src === "en" ? "es" : "en", out, src);
+            sendToPhones(src === "en" ? "es" : "en", out, src);
             speak(src === "en" ? "es" : "en", out);
           } catch (err) { console.warn(err); }
         } else interim += said + " ";
