@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Translation · Traducción en Vivo</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --fg: #f5f3ee;
+    --dim: #8a8f9c;
+    --accent: #e8b04a;
+    --panel: #161a22;
+    --caption-size: 64px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; }
+  body { display: flex; flex-direction: column; }
+
+  #controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    padding: 12px 16px; background: var(--panel); border-bottom: 1px solid #262b36; font-size: 15px; }
+  #controls button { font: inherit; padding: 9px 16px; border-radius: 8px; border: 1px solid #333a48;
+    background: #222836; color: var(--fg); cursor: pointer; }
+  #controls button:hover { background: #2b3242; }
+  #controls button.primary { background: var(--accent); color: #1b1404; border-color: var(--accent); font-weight: 600; }
+  #controls button.stop { background: #b8433a; border-color: #b8433a; color: #fff; font-weight: 600; }
+  #controls label { display: flex; align-items: center; gap: 6px; color: var(--dim); }
+  #controls .spacer { flex: 1; }
+
+  /* Who's speaking: the big switch the volunteer taps */
+  #langSwitch { display: flex; border: 1px solid #333a48; border-radius: 10px; overflow: hidden; }
+  #langSwitch button { border: 0 !important; border-radius: 0 !important; padding: 9px 18px !important; }
+  #langSwitch button.on { background: #3ecf6e !important; color: #05250f !important; font-weight: 700; }
+
+  #status { display: flex; align-items: center; gap: 8px; color: var(--dim); }
+  #dot { width: 11px; height: 11px; border-radius: 50%; background: #555; flex: none; }
+  #dot.live { background: #3ecf6e; box-shadow: 0 0 10px #3ecf6e; animation: pulse 1.6s infinite; }
+  #dot.paused { background: var(--accent); }
+  #dot.error { background: #e0533f; }
+  @keyframes pulse { 50% { opacity: .45; } }
+
+  #stage { flex: 1; display: flex; flex-direction: column; justify-content: flex-end;
+    padding: 4vh 6vw 7vh; overflow: hidden; }
+  .line { font-size: var(--caption-size); line-height: 1.25; font-weight: 600; margin-top: .35em;
+    transition: opacity .4s; text-wrap: pretty; }
+  .line .tag { display: inline-block; font-size: .32em; font-weight: 700; letter-spacing: .08em;
+    color: var(--accent); vertical-align: middle; margin-right: .6em; padding: .15em .5em;
+    border: 2px solid var(--accent); border-radius: .4em; transform: translateY(-.15em); }
+  .line .orig { font-size: .45em; font-weight: 400; color: var(--dim); margin-top: .2em; }
+  .line.old { opacity: .38; }
+  .line.partial { color: var(--dim); }
+  #idle { font-size: calc(var(--caption-size) * .55); color: var(--dim); text-align: center;
+    margin: auto 0; line-height: 1.5; }
+
+  #settings { display: none; padding: 16px; background: var(--panel); border-bottom: 1px solid #262b36;
+    gap: 18px; flex-wrap: wrap; font-size: 15px; }
+  #settings.open { display: flex; }
+  #settings fieldset { border: 1px solid #2c3240; border-radius: 10px; padding: 10px 14px; margin: 0; min-width: 260px; }
+  #settings legend { color: var(--accent); padding: 0 6px; }
+  #settings textarea { width: 100%; min-height: 110px; background: #0f1218; color: var(--fg);
+    border: 1px solid #333a48; border-radius: 6px; padding: 8px; font: 14px/1.4 inherit; }
+  #settings button { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid #333a48;
+    background: #222836; color: var(--fg); cursor: pointer; margin: 2px 6px 2px 0; }
+  #settings input[type=password], #settings input[type=number] { background: #0f1218; color: var(--fg);
+    border: 1px solid #333a48; border-radius: 6px; padding: 6px 8px; font: inherit; }
+  #settings select { background: #0f1218; color: var(--fg); border: 1px solid #333a48;
+    border-radius: 6px; padding: 6px 8px; font: inherit; max-width: 320px; }
+  #settings .hint { color: var(--dim); font-size: 13px; margin: 6px 0 0; max-width: 440px; }
+
+  #notice { display: none; padding: 14px 18px; background: #3a1e1a; color: #ffd9d2; font-size: 15px; line-height: 1.5; }
+  #notice.show { display: block; }
+
+  body.projector #controls, body.projector #settings, body.projector #notice { display: none !important; }
+  body.projector { cursor: none; }
+</style>
+</head>
+<body>
+
+<div id="notice"></div>
+
+<div id="controls">
+  <button id="startBtn" class="primary">▶ Start</button>
+  <button id="pauseBtn" disabled>⏸ Pause</button>
+  <span>Speaking now:</span>
+  <div id="langSwitch">
+    <button id="spkEn" class="on" title="Shortcut: E">English (E)</button>
+    <button id="spkEs" title="Shortcut: S">Español (S)</button>
+  </div>
+  <span id="status"><span id="dot"></span><span id="statusText">Not started</span></span>
+  <span class="spacer"></span>
+  <label><input type="checkbox" id="showOriginal"> Show original too</label>
+  <label><input type="checkbox" id="voiceOn"> Read aloud</label>
+  <button id="smaller" title="Smaller text (−)">A−</button>
+  <button id="bigger" title="Bigger text (+)">A+</button>
+  <button id="settingsBtn">⚙ Settings</button>
+  <button id="projBtn" title="Hide controls and go fullscreen (F). Esc to come back.">⛶ Projector</button>
+</div>
+
+<div id="settings">
+  <fieldset style="flex:1">
+    <legend>Fix words it gets wrong</legend>
+    <textarea id="fixes" placeholder="pastor ramirez = Pastor Ramírez&#10;new life church = Iglesia Nueva Vida&#10;habit cook = Habakkuk"></textarea>
+    <p class="hint">One per line: <b>what it hears = what it should say</b>. Applied before translating, so names and Bible books come out right.</p>
+  </fieldset>
+  <fieldset>
+    <legend>Voices (for "Read aloud")</legend>
+    <label>Voice source: <select id="engine">
+      <option value="chrome">Chrome voices (free)</option>
+      <option value="eleven">ElevenLabs (natural, uses your credits)</option>
+    </select></label><br><br>
+    <div id="chromeVoices">
+      <label>English: <select id="voiceEn"></select></label><br><br>
+      <label>Español: <select id="voiceEs"></select></label><br><br>
+      <label>Speed: <input type="range" id="rate" min="0.75" max="1.15" step="0.05"> <span id="rateVal"></span></label><br><br>
+    </div>
+    <div id="elevenVoices" style="display:none">
+      <label>API key: <input type="password" id="elKey" placeholder="ElevenLabs API key" autocomplete="off" style="width:220px"></label>
+      <button id="elLoad" type="button">Load my voices</button><br><br>
+      <label>English voice: <select id="elVoiceEn"></select></label><br><br>
+      <label>Spanish voice: <select id="elVoiceEs"></select></label><br><br>
+      <label>Monthly limit: <input type="number" id="elCap" min="0" step="1000" style="width:100px"> characters</label><br>
+      <span class="hint" id="elUsage"></span>
+      <p class="hint">The key is saved only on this laptop and never published. When the monthly limit is reached, it switches to the free Chrome voice. 18,000 characters fits ElevenLabs' free plan.</p>
+    </div>
+    <button id="testEn" type="button">▶ Test English voice</button>
+    <button id="testEs" type="button">▶ Probar voz en español</button>
+    <p class="hint">Plays through this laptop's audio output. Usually off for the projector.</p>
+  </fieldset>
+</div>
+
+<div id="stage">
+  <div id="idle">Live translation will appear here<br>La traducción en vivo aparecerá aquí</div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  };
+
+  // ---------- feature check ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const hasTranslator = "Translator" in self;
+  function notice(html) { $("notice").innerHTML = html; $("notice").classList.add("show"); }
+  if (!SR || !hasTranslator) {
+    notice("<b>This browser can't run the translator.</b> Open this page in the latest <b>Google Chrome</b> on a Windows or Mac computer (Chrome 138 or newer). " +
+      (!SR ? "Speech recognition is missing. " : "") + (!hasTranslator ? "Built-in translation is missing." : ""));
+  }
+
+  // ---------- settings ----------
+  let captionSize = store.get("captionSize", 64);
+  const applySize = () => document.documentElement.style.setProperty("--caption-size", captionSize + "px");
+  applySize();
+  $("fixes").value = store.get("fixes", "");
+  $("showOriginal").checked = store.get("showOriginal", false);
+  $("voiceOn").checked = store.get("voiceOn", false);
+  $("fixes").addEventListener("input", e => { store.set("fixes", e.target.value); loadFixes(); });
+  ["showOriginal", "voiceOn"].forEach(id => $(id).addEventListener("change", e => store.set(id, e.target.checked)));
+  $("settingsBtn").onclick = () => $("settings").classList.toggle("open");
+
+  let fixes = [];
+  function loadFixes() {
+    fixes = $("fixes").value.split("\n").map(l => l.split("=")).filter(p => p.length === 2 && p[0].trim())
+      .map(([a, b]) => [new RegExp("\\b" + a.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "gi"), b.trim()]);
+  }
+  loadFixes();
+  const applyFixes = (t) => fixes.reduce((s, [re, to]) => s.replace(re, to), t);
+
+  // ---------- who's speaking ----------
+  let speaker = store.get("speaker", "en"); // "en" or "es"
+  function drawSpeaker() {
+    $("spkEn").classList.toggle("on", speaker === "en");
+    $("spkEs").classList.toggle("on", speaker === "es");
+  }
+  function setSpeaker(lang) {
+    if (lang === speaker) return;
+    speaker = lang; store.set("speaker", lang); drawSpeaker();
+    if (running && !paused) restartRecognition();
+  }
+  drawSpeaker();
+  $("spkEn").onclick = () => setSpeaker("en");
+  $("spkEs").onclick = () => setSpeaker("es");
+
+  // ---------- status ----------
+  function setStatus(kind, text) { $("dot").className = kind; $("statusText").textContent = text; }
+
+  // ---------- translators (on-device, built into Chrome) ----------
+  const translators = {};
+  async function prepareTranslators() {
+    for (const [src, tgt] of [["en", "es"], ["es", "en"]]) {
+      const key = src + ">" + tgt;
+      if (translators[key]) continue;
+      const avail = await Translator.availability({ sourceLanguage: src, targetLanguage: tgt });
+      if (avail === "unavailable") throw new Error("Chrome can't translate " + src + "→" + tgt + " on this computer.");
+      translators[key] = await Translator.create({
+        sourceLanguage: src, targetLanguage: tgt,
+        monitor(m) {
+          m.addEventListener("downloadprogress", e => setStatus("", `Downloading translation pack ${src}→${tgt}… ${Math.round(e.loaded * 100)}%`));
+        },
+      });
+    }
+  }
+  const translate = (src, text) => translators[src + ">" + (src === "en" ? "es" : "en")].translate(text);
+
+  // ---------- captions ----------
+  const stage = $("stage");
+  const MAX_LINES = 3;
+  let partialEl = null;
+  const esc = (s) => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const tagFor = (src) => src === "en" ? "ESPAÑOL" : "ENGLISH";
+
+  function showPartial(src, text) {
+    $("idle")?.remove();
+    if (!partialEl) { partialEl = document.createElement("div"); partialEl.className = "line partial"; stage.appendChild(partialEl); }
+    partialEl.innerHTML = `<span class="tag">${tagFor(src)}</span>${esc(text)}`;
+  }
+  function showFinal(src, text, original) {
+    $("idle")?.remove();
+    if (partialEl) { partialEl.remove(); partialEl = null; }
+    const el = document.createElement("div");
+    el.className = "line";
+    el.innerHTML = `<span class="tag">${tagFor(src)}</span>${esc(text)}` +
+      ($("showOriginal").checked ? `<div class="orig">${esc(original)}</div>` : "");
+    stage.appendChild(el);
+    const lines = stage.querySelectorAll(".line:not(.partial)");
+    lines.forEach((l, i) => l.classList.toggle("old", i < lines.length - 1));
+    for (let i = 0; i < lines.length - MAX_LINES; i++) lines[i].remove();
+  }
+
+  // ---------- voices ----------
+  function fillVoices() {
+    const voices = speechSynthesis.getVoices();
+    for (const [sel, lang] of [["voiceEn", "en"], ["voiceEs", "es"]]) {
+      const list = voices.filter(v => v.lang.toLowerCase().startsWith(lang))
+        .sort((a, b) => (/natural|neural|google/i.test(b.name) - /natural|neural|google/i.test(a.name)));
+      const saved = store.get(sel, "");
+      $(sel).innerHTML = list.map(v => `<option value="${esc(v.name)}">${esc(v.name)} (${v.lang})</option>`).join("");
+      if (list.some(v => v.name === saved)) $(sel).value = saved;
+    }
+  }
+  if ("speechSynthesis" in window) {
+    fillVoices(); speechSynthesis.onvoiceschanged = fillVoices;
+    ["voiceEn", "voiceEs"].forEach(id => $(id).addEventListener("change", e => store.set(id, e.target.value)));
+  }
+  function speak(lang, text, force) {
+    if (!force && !$("voiceOn").checked) return;
+    if ($("engine").value === "eleven" && elevenReady(text)) { elevenSpeak(lang, text); return; }
+    chromeSpeak(lang, text);
+  }
+  function chromeSpeak(lang, text) {
+    if (!("speechSynthesis" in window)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    const name = $(lang === "es" ? "voiceEs" : "voiceEn").value;
+    const v = speechSynthesis.getVoices().find(v => v.name === name);
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang === "es" ? "es-MX" : "en-US";
+    u.rate = parseFloat($("rate").value) || 0.95;
+    speechSynthesis.speak(u);
+  }
+  $("rate").value = store.get("rate", 0.95);
+  const drawRate = () => $("rateVal").textContent = Math.round($("rate").value * 100) + "%";
+  drawRate();
+  $("rate").addEventListener("input", e => { store.set("rate", parseFloat(e.target.value)); drawRate(); });
+  function testVoice(lang, text) {
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    elQueue.length = 0;
+    speak(lang, text, true);
+  }
+
+  // ---------- ElevenLabs (optional, uses the church's own API key) ----------
+  const EL_API = "https://api.elevenlabs.io/v1";
+  const elMonth = () => { const d = new Date(); return "elchars-" + d.getFullYear() + "-" + (d.getMonth() + 1); };
+  $("engine").value = store.get("engine", "chrome");
+  $("elKey").value = store.get("elKey", "");
+  $("elCap").value = store.get("elCap", 18000);
+  function drawEngine() {
+    const el = $("engine").value === "eleven";
+    $("elevenVoices").style.display = el ? "" : "none";
+    $("chromeVoices").style.display = el ? "none" : "";
+  }
+  function drawElUsage() {
+    const used = store.get(elMonth(), 0), cap = parseInt($("elCap").value) || 0;
+    $("elUsage").textContent = `Used this month on this laptop: ${used.toLocaleString()} of ${cap.toLocaleString()} characters` +
+      (used >= cap ? " (limit reached, using the free Chrome voice)" : "");
+  }
+  drawEngine(); drawElUsage();
+  $("engine").addEventListener("change", e => { store.set("engine", e.target.value); drawEngine(); });
+  $("elKey").addEventListener("change", e => { store.set("elKey", e.target.value.trim()); loadElVoices(); });
+  $("elCap").addEventListener("change", e => { store.set("elCap", parseInt(e.target.value) || 0); drawElUsage(); });
+  ["elVoiceEn", "elVoiceEs"].forEach(id => $(id).addEventListener("change", e => store.set(id, e.target.value)));
+
+  async function loadElVoices() {
+    const key = $("elKey").value.trim();
+    if (!key) return;
+    $("elLoad").textContent = "Loading…";
+    try {
+      const res = await fetch(EL_API + "/voices", { headers: { "xi-api-key": key } });
+      if (!res.ok) throw new Error(res.status === 401 ? "That API key was refused, or it isn't allowed to read voices." : "ElevenLabs error " + res.status);
+      const { voices } = await res.json();
+      const opts = voices.map(v => `<option value="${esc(v.voice_id)}">${esc(v.name)}${v.category === "cloned" ? " (your clone)" : ""}</option>`).join("");
+      for (const id of ["elVoiceEn", "elVoiceEs"]) {
+        const saved = store.get(id, "");
+        $(id).innerHTML = opts;
+        if (voices.some(v => v.voice_id === saved)) $(id).value = saved; else store.set(id, $(id).value);
+      }
+      $("elLoad").textContent = `Loaded ${voices.length} voices`;
+    } catch (e) {
+      $("elLoad").textContent = "Load my voices";
+      setStatus("error", e.message);
+    }
+  }
+  $("elLoad").onclick = loadElVoices;
+  // Show saved voices right away, even before reloading the list
+  for (const id of ["elVoiceEn", "elVoiceEs"]) {
+    const saved = store.get(id, "");
+    if (saved) $(id).innerHTML = `<option value="${esc(saved)}">Saved voice</option>`;
+  }
+  if ($("elKey").value) loadElVoices();
+
+  function elevenReady(text) {
+    const key = $("elKey").value.trim();
+    const used = store.get(elMonth(), 0), cap = parseInt($("elCap").value) || 0;
+    return key && $("elVoiceEn").value && used + text.length <= cap;
+  }
+
+  // Sentences are fetched as soon as they're ready and played back in order
+  const elQueue = [];
+  let elPlaying = false;
+  function elevenSpeak(lang, text) {
+    const voice = $(lang === "es" ? "elVoiceEs" : "elVoiceEn").value || $("elVoiceEn").value;
+    const item = { lang, text, audio: null, failed: false };
+    item.ready = fetch(`${EL_API}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_64`, {
+      method: "POST",
+      headers: { "xi-api-key": $("elKey").value.trim(), "Content-Type": "application/json" },
+      body: JSON.stringify({ text, model_id: "eleven_flash_v2_5", language_code: lang }),
+    }).then(async res => {
+      if (!res.ok) throw new Error("ElevenLabs error " + res.status + (res.status === 401 ? " (check the key)" : res.status === 429 ? " (too many requests)" : ""));
+      store.set(elMonth(), store.get(elMonth(), 0) + text.length); drawElUsage();
+      item.audio = URL.createObjectURL(await res.blob());
+    }).catch(err => { console.warn(err); item.failed = true; setStatus("error", err.message + ". Using the free voice."); });
+    elQueue.push(item);
+    if (elQueue.length > 4) elQueue.splice(0, elQueue.length - 4); // don't fall far behind the speaker
+    elPump();
+  }
+  async function elPump() {
+    if (elPlaying || !elQueue.length) return;
+    elPlaying = true;
+    const item = elQueue.shift();
+    await item.ready;
+    if (item.failed || !item.audio) { chromeSpeak(item.lang, item.text); elPlaying = false; elPump(); return; }
+    const a = new Audio(item.audio);
+    const done = () => { URL.revokeObjectURL(item.audio); elPlaying = false; elPump(); };
+    a.onended = done; a.onerror = done;
+    a.play().catch(done);
+  }
+  $("testEn").onclick = () => testVoice("en", "Good morning, church. Today we will read from the Gospel of John, chapter three.");
+  $("testEs").onclick = () => testVoice("es", "Buenos días, iglesia. Hoy vamos a leer del Evangelio de Juan, capítulo tres.");
+
+  // ---------- recognition ----------
+  let rec = null, running = false, paused = false, lastInterim = 0, interimBusy = false;
+
+  function makeRecognizer() {
+    const r = new SR();
+    r.lang = speaker === "es" ? "es-MX" : "en-US";
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    const src = speaker;
+
+    r.onresult = async (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const said = applyFixes(res[0].transcript.trim());
+        if (!said) continue;
+        if (res.isFinal) {
+          try {
+            const out = await translate(src, said);
+            showFinal(src, out, said);
+            speak(src === "en" ? "es" : "en", out);
+          } catch (err) { console.warn(err); }
+        } else interim += said + " ";
+      }
+      // Translate the in-progress sentence a few times a second so captions keep up with the speaker
+      if (interim && !interimBusy && Date.now() - lastInterim > 600) {
+        interimBusy = true; lastInterim = Date.now();
+        try { showPartial(src, await translate(src, interim.trim())); } catch {}
+        interimBusy = false;
+      }
+    };
+    r.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        setStatus("error", "Microphone blocked. Allow the microphone for this site, then press Start.");
+        stop(); return;
+      }
+      if (e.error === "network") setStatus("error", "Lost internet connection. Retrying…");
+      console.warn("Speech error", e.error);
+    };
+    // Chrome ends recognition after a while or after silence; keep it going while we're live
+    r.onend = () => {
+      if (rec === r && running && !paused) {
+        setTimeout(() => { if (rec === r && running && !paused) try { r.start(); } catch {} }, 250);
+      }
+    };
+    return r;
+  }
+
+  function liveStatus() {
+    setStatus("live", speaker === "en" ? "Listening to English → showing Español" : "Escuchando español → showing English");
+  }
+  function restartRecognition() {
+    const old = rec; rec = null;
+    if (old) try { old.abort(); } catch {}
+    if (partialEl) { partialEl.remove(); partialEl = null; }
+    rec = makeRecognizer();
+    try { rec.start(); } catch {}
+    liveStatus();
+  }
+
+  async function start() {
+    if (!SR || !hasTranslator) return;
+    $("startBtn").disabled = true;
+    setStatus("", "Preparing translation…");
+    try { await prepareTranslators(); }
+    catch (e) { setStatus("error", e.message); $("startBtn").disabled = false; return; }
+    running = true; paused = false;
+    restartRecognition();
+    $("startBtn").textContent = "■ Stop"; $("startBtn").className = "stop"; $("startBtn").disabled = false;
+    $("pauseBtn").disabled = false; $("pauseBtn").textContent = "⏸ Pause";
+  }
+  function stop() {
+    running = false; paused = false;
+    const old = rec; rec = null; if (old) try { old.abort(); } catch {}
+    if (partialEl) { partialEl.remove(); partialEl = null; }
+    $("startBtn").textContent = "▶ Start"; $("startBtn").className = "primary"; $("startBtn").disabled = false;
+    $("pauseBtn").disabled = true; $("pauseBtn").textContent = "⏸ Pause";
+  }
+  function togglePause() {
+    if (!running) return;
+    paused = !paused;
+    if (paused) {
+      const old = rec; rec = null; if (old) try { old.abort(); } catch {}
+      if (partialEl) { partialEl.remove(); partialEl = null; }
+      setStatus("paused", "Paused");
+      $("pauseBtn").textContent = "▶ Resume";
+    } else {
+      restartRecognition();
+      $("pauseBtn").textContent = "⏸ Pause";
+    }
+  }
+
+  $("startBtn").onclick = () => running ? (stop(), setStatus("", "Stopped")) : start();
+  $("pauseBtn").onclick = togglePause;
+  $("bigger").onclick = () => { captionSize = Math.min(160, captionSize + 6); applySize(); store.set("captionSize", captionSize); };
+  $("smaller").onclick = () => { captionSize = Math.max(24, captionSize - 6); applySize(); store.set("captionSize", captionSize); };
+
+  function enterProjector() { document.body.classList.add("projector"); document.documentElement.requestFullscreen?.().catch(() => {}); }
+  function exitProjector() { document.body.classList.remove("projector"); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); }
+  $("projBtn").onclick = enterProjector;
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) document.body.classList.remove("projector"); });
+
+  // Keyboard shortcuts work in projector mode too, so the volunteer never has to leave fullscreen
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, textarea, select")) return;
+    const k = e.key.toLowerCase();
+    if (k === "e") setSpeaker("en");
+    else if (k === "s") setSpeaker("es");
+    else if (k === " ") { e.preventDefault(); togglePause(); }
+    else if (k === "f") document.body.classList.contains("projector") ? exitProjector() : enterProjector();
+    else if (k === "escape") exitProjector();
+    else if (k === "+" || k === "=") $("bigger").click();
+    else if (k === "-") $("smaller").click();
+  });
+})();
+</script>
+</body>
+</html>
