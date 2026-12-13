@@ -372,7 +372,12 @@
       if (!res.ok) throw new Error("ElevenLabs error " + res.status + (res.status === 401 ? " (check the key)" : res.status === 429 ? " (too many requests)" : ""));
       store.set(elMonth(), store.get(elMonth(), 0) + text.length); drawElUsage();
       return await res.blob();
-    }).catch(err => { console.warn(err); setStatus("error", err.message + ". Using the free voice."); return null; });
+    }).catch(err => {
+      console.warn(err); elCache.delete(k); // don't remember failures, so a later retry can succeed
+      const paid = /402/.test(err.message) ? " This voice needs a paid ElevenLabs plan; pick a built-in voice or upgrade." : "";
+      setStatus("error", err.message + "." + paid + " Using the free voice.");
+      return null;
+    });
     elCache.set(k, p);
     if (elCache.size > 20) elCache.delete(elCache.keys().next().value);
     return p;
