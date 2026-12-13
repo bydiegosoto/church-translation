@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>Listen · Escuchar</title>
+<style>
+  :root { --bg: #0b0d12; --fg: #f5f3ee; --dim: #8a8f9c; --accent: #e8b04a; --panel: #161a22; --size: 26px; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* Language picker (first screen) */
+  #pick { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; padding: 28px; text-align: center; }
+  #pick h1 { font-size: 26px; margin: 0 0 10px; line-height: 1.3; }
+  #pick h1 span { color: var(--accent); }
+  #pick button { padding: 22px; font-size: 22px; font-weight: 700; border-radius: 16px; border: 2px solid #333a48; background: var(--panel); }
+  #pick button:active { background: #222836; }
+  #pick p { color: var(--dim); font-size: 15px; line-height: 1.5; margin: 10px 0 0; }
+
+  /* Listening screen */
+  #main { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--panel);
+    border-bottom: 1px solid #262b36; font-size: 15px; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; }
+  #dot.live { background: #3ecf6e; box-shadow: 0 0 8px #3ecf6e; }
+  #dot.wait { background: var(--accent); }
+  #status { flex: 1; color: var(--dim); }
+  header button { border: 1px solid #333a48; background: #222836; border-radius: 8px; padding: 6px 10px; }
+
+  #lines { flex: 1; overflow-y: auto; padding: 18px 18px 8px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .line { font-size: var(--size); line-height: 1.35; font-weight: 600; margin: 0 0 .55em; }
+  .line.old { opacity: .45; }
+  .line.partial { color: var(--dim); font-weight: 500; }
+  .note { font-size: 16px; color: var(--accent); margin: 0 0 14px; }
+  #empty { color: var(--dim); font-size: 18px; text-align: center; margin: auto 0; line-height: 1.5; }
+
+  #bar { display: flex; gap: 10px; padding: 12px 14px; background: var(--panel); border-top: 1px solid #262b36; align-items: center; }
+  #listenBtn { flex: 1; padding: 16px; font-size: 18px; font-weight: 700; border-radius: 12px; border: 0;
+    background: var(--accent); color: #1b1404; }
+  #listenBtn.on { background: #3ecf6e; color: #05250f; }
+  #bar .sm { border: 1px solid #333a48; background: #222836; border-radius: 12px; padding: 14px 14px; font-weight: 700; }
+
+  #opts { display: none; padding: 14px; background: var(--panel); border-top: 1px solid #262b36; font-size: 15px; }
+  #opts.open { display: block; }
+  #opts label { display: block; margin: 8px 0; color: var(--dim); }
+  #opts select, #opts input[type=range] { width: 100%; margin-top: 6px; }
+  #opts select { background: #0f1218; color: var(--fg); border: 1px solid #333a48; border-radius: 8px; padding: 10px; font: inherit; }
+  #opts .row { display: flex; gap: 10px; margin-top: 10px; }
+  #opts .row button { flex: 1; border: 1px solid #333a48; background: #222836; border-radius: 10px; padding: 10px; }
+</style>
+</head>
+<body>
+
+<div id="pick">
+  <h1>Live translation<br><span>Traducción en vivo</span></h1>
+  <button data-lang="en">English</button>
+  <button data-lang="es">Español</button>
+  <p>Use earbuds so you don't disturb others.<br>Usa audífonos para no molestar a otros.</p>
+</div>
+
+<div id="main">
+  <header>
+    <span id="dot"></span><span id="status">Connecting…</span>
+    <button id="switchLang"></button>
+  </header>
+  <div id="lines"><div id="empty"></div></div>
+  <div id="opts">
+    <label><span data-t="voice"></span><select id="voice"></select></label>
+    <label><span data-t="speed"></span> <b id="rateVal"></b><input type="range" id="rate" min="0.75" max="1.25" step="0.05"></label>
+    <div class="row">
+      <button id="smaller">A−</button><button id="bigger">A+</button><button id="test" data-t="test"></button>
+    </div>
+  </div>
+  <div id="bar">
+    <button id="listenBtn"></button>
+    <button class="sm" id="optsBtn" aria-label="Settings">⚙</button>
+  </div>
+</div>
+
+<script type="module">
+import { db, ref, onValue, onChildAdded, query, limitToLast } from "./firebase-live.js";
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+const T = {
+  en: { connecting: "Connecting…", waiting: "Waiting for the service to start", live: "Live", paused: "Paused for now",
+        offline: "Reconnecting…", listen: "🔊 Read aloud", listening: "🔊 Reading aloud (tap to stop)",
+        empty: "Translations will appear here.", same: "The speaker is using English now, so no translation is needed.",
+        voice: "Voice", speed: "Speed", test: "Test", switchTo: "Español", testLine: "Welcome. This is how the translation will sound.",
+        noVoice: "This phone has no English voice installed." },
+  es: { connecting: "Conectando…", waiting: "Esperando que empiece el servicio", live: "En vivo", paused: "En pausa",
+        offline: "Reconectando…", listen: "🔊 Leer en voz alta", listening: "🔊 Leyendo en voz alta (toca para parar)",
+        empty: "Las traducciones aparecerán aquí.", same: "El predicador está hablando en español, así que no se necesita traducción.",
+        voice: "Voz", speed: "Velocidad", test: "Probar", switchTo: "English", testLine: "Bienvenidos. Así sonará la traducción.",
+        noVoice: "Este teléfono no tiene una voz en español instalada." },
+};
+
+let lang = store.get("listenLang", null);
+let reading = false, connected = false, state = null, joinedAt = Date.now();
+const t = (k) => T[lang][k];
+
+// ---------- screens ----------
+document.querySelectorAll("#pick button").forEach(b => b.onclick = () => choose(b.dataset.lang));
+function choose(l) {
+  lang = l; store.set("listenLang", l);
+  document.documentElement.lang = l;
+  $("pick").style.display = "none"; $("main").style.display = "flex";
+  document.querySelectorAll("[data-t]").forEach(el => el.textContent = t(el.dataset.t));
+  $("switchLang").textContent = t("switchTo");
+  $("empty") && ($("empty").textContent = t("empty"));
+  $("lines").querySelectorAll(".line").forEach(el => el.remove());
+  drawListen(); drawStatus(); fillVoices(); showSameNote();
+}
+$("switchLang").onclick = () => { speechSynthesis.cancel(); queued = 0; choose(lang === "en" ? "es" : "en"); };
+
+// ---------- captions ----------
+const MAX = 8;
+let partialEl = null;
+function addLine(text) {
+  $("empty")?.remove();
+  if (partialEl) { partialEl.remove(); partialEl = null; }
+  const el = document.createElement("div");
+  el.className = "line"; el.textContent = text;
+  $("lines").appendChild(el);
+  const all = $("lines").querySelectorAll(".line:not(.partial)");
+  all.forEach((l, i) => l.classList.toggle("old", i < all.length - 1));
+  for (let i = 0; i < all.length - MAX; i++) all[i].remove();
+  $("lines").scrollTop = $("lines").scrollHeight;
+}
+function showPartial(text) {
+  $("empty")?.remove();
+  if (!partialEl) { partialEl = document.createElement("div"); partialEl.className = "line partial"; $("lines").appendChild(partialEl); }
+  partialEl.textContent = text;
+  $("lines").scrollTop = $("lines").scrollHeight;
+}
+function showSameNote() {
+  document.querySelector(".note")?.remove();
+  if (lang && state?.on && state.speaker === lang) {
+    const n = document.createElement("div"); n.className = "note"; n.textContent = t("same");
+    $("lines").appendChild(n);
+  }
+}
+
+// ---------- live data ----------
+onValue(ref(db, ".info/connected"), s => { connected = !!s.val(); drawStatus(); });
+onValue(ref(db, "live/state"), s => { state = s.val(); drawStatus(); showSameNote(); });
+onChildAdded(query(ref(db, "live/lines"), limitToLast(3)), s => {
+  const v = s.val();
+  if (!lang || !v || v.lang !== lang) return;
+  addLine(v.text);
+  if (reading && (v.ts || 0) > joinedAt - 2000) speak(v.text);
+});
+onValue(ref(db, "live/partial"), s => {
+  const v = s.val();
+  if (!lang) return;
+  if (v && v.lang === lang) showPartial(v.text);
+  else if (partialEl) { partialEl.remove(); partialEl = null; }
+});
+
+function drawStatus() {
+  if (!lang) return;
+  let cls = "", txt = t("connecting");
+  if (!connected) { cls = "wait"; txt = t("offline"); }
+  else if (!state || !state.on) { cls = "wait"; txt = state ? t("paused") : t("waiting"); }
+  else { cls = "live"; txt = t("live"); }
+  $("dot").className = cls; $("status").textContent = txt;
+}
+
+// ---------- voice ----------
+const GOOD = /premium|enhanced|natural|neural|siri|google|online/i;
+function voicesFor(l) {
+  return speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(l))
+    .sort((a, b) => (GOOD.test(b.name) - GOOD.test(a.name)) || (b.localService - a.localService));
+}
+function fillVoices() {
+  if (!lang || !("speechSynthesis" in window)) return;
+  const list = voicesFor(lang);
+  const saved = store.get("voice-" + lang, "");
+  $("voice").innerHTML = list.map(v => `<option>${v.name.replace(/[<&]/g, "")}</option>`).join("") ||
+    `<option>${t("noVoice")}</option>`;
+  if (list.some(v => v.name === saved)) $("voice").value = saved;
+}
+if ("speechSynthesis" in window) { speechSynthesis.onvoiceschanged = fillVoices; }
+$("voice").onchange = e => store.set("voice-" + lang, e.target.value);
+$("rate").value = store.get("listenRate", 1);
+const drawRate = () => $("rateVal").textContent = Math.round($("rate").value * 100) + "%";
+drawRate();
+$("rate").oninput = e => { store.set("listenRate", parseFloat(e.target.value)); drawRate(); };
+
+let queued = 0;
+function speak(text) {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  const v = speechSynthesis.getVoices().find(v => v.name === $("voice").value) || voicesFor(lang)[0];
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang === "es" ? "es-MX" : "en-US";
+  u.rate = parseFloat($("rate").value) || 1;
+  // If we fall more than two sentences behind the speaker, skip ahead instead of lagging further
+  if (queued >= 3) { speechSynthesis.cancel(); queued = 0; }
+  queued++;
+  u.onend = u.onerror = () => { queued = Math.max(0, queued - 1); };
+  speechSynthesis.speak(u);
+}
+
+// Phones only allow speech after a tap, so reading starts from this button
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && "wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+    else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (reading && document.visibilityState === "visible") keepAwake(true); });
+function drawListen() { $("listenBtn").textContent = reading ? t("listening") : t("listen"); $("listenBtn").classList.toggle("on", reading); }
+$("listenBtn").onclick = () => {
+  reading = !reading;
+  if (reading) { joinedAt = Date.now(); fillVoices(); speak(" "); keepAwake(true); }
+  else { speechSynthesis.cancel(); queued = 0; keepAwake(false); }
+  drawListen();
+};
+$("test").onclick = () => { speechSynthesis.cancel(); queued = 0; speak(t("testLine")); };
+$("optsBtn").onclick = () => { $("opts").classList.toggle("open"); fillVoices(); };
+
+let size = store.get("listenSize", 26);
+const applySize = () => document.documentElement.style.setProperty("--size", size + "px");
+applySize();
+$("bigger").onclick = () => { size = Math.min(48, size + 3); applySize(); store.set("listenSize", size); };
+$("smaller").onclick = () => { size = Math.max(16, size - 3); applySize(); store.set("listenSize", size); };
+
+if (lang) choose(lang);
+</script>
+</body>
+</html>

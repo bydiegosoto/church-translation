@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live Translation · Traducción en Vivo</title>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
   :root {
     --bg: #0b0d12;
@@ -71,6 +72,15 @@
   #notice { display: none; padding: 14px 18px; background: #3a1e1a; color: #ffd9d2; font-size: 15px; line-height: 1.5; }
   #notice.show { display: block; }
 
+  #qr { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(11,13,18,.96);
+    align-items: center; justify-content: center; gap: 6vw; padding: 5vh 6vw; cursor: pointer; }
+  #qr.show { display: flex; }
+  #qrBox { background: #fff; padding: 2.2vh; border-radius: 18px; flex: none; }
+  #qrBox svg { display: block; width: min(52vh, 40vw); height: min(52vh, 40vw); }
+  .qrText .big { font-size: min(6vh, 4vw); font-weight: 700; line-height: 1.2; }
+  .qrText .big span { color: var(--accent); }
+  .qrText .url { font-size: min(3.2vh, 2.2vw); color: var(--dim); margin-top: 3vh; word-break: break-all; }
+  .qrText .small { font-size: min(3vh, 2vw); color: var(--dim); margin-top: 2vh; }
   body.projector #controls, body.projector #settings, body.projector #notice { display: none !important; }
   body.projector { cursor: none; }
 </style>
@@ -93,6 +103,7 @@
   <label><input type="checkbox" id="voiceOn"> Read aloud</label>
   <button id="smaller" title="Smaller text (−)">A−</button>
   <button id="bigger" title="Bigger text (+)">A+</button>
+  <button id="qrBtn" title="Show the listener QR code (Q)">📱 QR</button>
   <button id="settingsBtn">⚙ Settings</button>
   <button id="projBtn" title="Hide controls and go fullscreen (F). Esc to come back.">⛶ Projector</button>
 </div>
@@ -127,6 +138,23 @@
     <button id="testEs" type="button">▶ Probar voz en español</button>
     <p class="hint">Plays through this laptop's audio output. Usually off for the projector.</p>
   </fieldset>
+  <fieldset>
+    <legend>Phones (listener link)</legend>
+    <label><input type="checkbox" id="liveOn"> Send captions to phones</label><br><br>
+    <label>Booth passcode: <input type="password" id="boothCode" autocomplete="off" style="width:150px"></label>
+    <button id="boothConnect" type="button">Connect</button><br>
+    <span class="hint" id="liveStatus">Connecting…</span>
+    <p class="hint">Listeners open <b id="listenUrl"></b> or scan the QR code (press <b>Q</b> or the 📱 button). Each phone reads the captions aloud with its own natural voice, for free.</p>
+  </fieldset>
+</div>
+
+<div id="qr">
+  <div id="qrBox"></div>
+  <div class="qrText">
+    <div class="big">Listen on your phone<br><span>Escucha en tu teléfono</span></div>
+    <div class="url" id="qrUrl"></div>
+    <div class="small">Bring earbuds · Trae audífonos</div>
+  </div>
 </div>
 
 <div id="stage">
@@ -379,6 +407,7 @@
           try {
             const out = await translate(src, said);
             showFinal(src, out, said);
+            window.live?.final(src === "en" ? "es" : "en", out, src);
             speak(src === "en" ? "es" : "en", out);
           } catch (err) { console.warn(err); }
         } else interim += said + " ";
@@ -386,7 +415,11 @@
       // Translate the in-progress sentence a few times a second so captions keep up with the speaker
       if (interim && !interimBusy && Date.now() - lastInterim > 600) {
         interimBusy = true; lastInterim = Date.now();
-        try { showPartial(src, await translate(src, interim.trim())); } catch {}
+        try {
+          const p = await translate(src, interim.trim());
+          showPartial(src, p);
+          window.live?.partial(src === "en" ? "es" : "en", p);
+        } catch {}
         interimBusy = false;
       }
     };
@@ -410,7 +443,12 @@
 
   function liveStatus() {
     setStatus("live", speaker === "en" ? "Listening to English → showing Español" : "Escuchando español → showing English");
+    pushState();
   }
+  // Tell phones whether we're on air and which language the speaker is using
+  function pushState() { window.live?.state(running && !paused, speaker); }
+  window.addEventListener("live-toggle", pushState);
+  setInterval(pushState, 60000);
   function restartRecognition() {
     const old = rec; rec = null;
     if (old) try { old.abort(); } catch {}
@@ -437,6 +475,7 @@
     if (partialEl) { partialEl.remove(); partialEl = null; }
     $("startBtn").textContent = "▶ Start"; $("startBtn").className = "primary"; $("startBtn").disabled = false;
     $("pauseBtn").disabled = true; $("pauseBtn").textContent = "⏸ Pause";
+    pushState();
   }
   function togglePause() {
     if (!running) return;
@@ -446,6 +485,7 @@
       if (partialEl) { partialEl.remove(); partialEl = null; }
       setStatus("paused", "Paused");
       $("pauseBtn").textContent = "▶ Resume";
+      pushState();
     } else {
       restartRecognition();
       $("pauseBtn").textContent = "⏸ Pause";
@@ -460,6 +500,20 @@
   function enterProjector() { document.body.classList.add("projector"); document.documentElement.requestFullscreen?.().catch(() => {}); }
   function exitProjector() { document.body.classList.remove("projector"); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); }
   $("projBtn").onclick = enterProjector;
+
+  // ---------- listener QR code ----------
+  const listenUrl = new URL("listen.html", location.href).href;
+  $("listenUrl").textContent = listenUrl;
+  $("qrUrl").textContent = listenUrl.replace(/^https?:\/\//, "");
+  function toggleQR() {
+    if (!$("qrBox").innerHTML && window.qrcode) {
+      const q = qrcode(0, "M"); q.addData(listenUrl); q.make();
+      $("qrBox").innerHTML = q.createSvgTag({ cellSize: 8, margin: 0, scalable: true });
+    }
+    $("qr").classList.toggle("show");
+  }
+  $("qrBtn").onclick = toggleQR;
+  $("qr").onclick = toggleQR;
   document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) document.body.classList.remove("projector"); });
 
   // Keyboard shortcuts work in projector mode too, so the volunteer never has to leave fullscreen
@@ -470,11 +524,13 @@
     else if (k === "s") setSpeaker("es");
     else if (k === " ") { e.preventDefault(); togglePause(); }
     else if (k === "f") document.body.classList.contains("projector") ? exitProjector() : enterProjector();
-    else if (k === "escape") exitProjector();
+    else if (k === "q") toggleQR();
+    else if (k === "escape") { if ($("qr").classList.contains("show")) toggleQR(); else exitProjector(); }
     else if (k === "+" || k === "=") $("bigger").click();
     else if (k === "-") $("smaller").click();
   });
 })();
 </script>
+<script type="module" src="booth-live.js"></script>
 </body>
 </html>

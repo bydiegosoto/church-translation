@@ -35,6 +35,23 @@ The left side is what it mishears, and the right side is what it should be. Fixe
 
 Speaks each translated sentence through the laptop's audio. It's off by default, since a second voice through the main speakers competes with the preacher. Voice quality depends on the browser: Chrome's "Google español" and "Google US English" voices are decent. Microsoft Edge's voices marked "Natural" sound the most human, but Edge doesn't have Chrome's built-in translation, so stick with Chrome for the captions.
 
+## Listening on phones (free)
+
+People can follow along on their own phones at **https://bydiegosoto.github.io/church-translation/listen.html**, with captions and read-aloud through their earbuds. Each phone uses its own built-in voice, which on iPhones and Android phones sounds far more natural than Windows voices, at no cost.
+
+**Booth laptop, one time:** ⚙ Settings → **Phones (listener link)** → enter the booth passcode → **Connect**. The status turns green. The passcode is in the Firebase database under `boothCode` (project *church-translation* on diegoescamilla96@gmail.com). Changing it there disconnects every booth until the new code is entered.
+
+**During the service:** press **📱 QR** (or **Q**) to put a big QR code on the projector. Press Q or Esc to hide it. Listeners:
+1. Scan the code and pick **English** or **Español**.
+2. Tap **🔊 Read aloud**. Phones only allow speech after a tap.
+3. Keep the page open with the screen on. Phones may stop speaking when locked or switched to another app.
+
+Listeners only see translations into their language. When the preacher is already speaking their language, the page says so instead of translating.
+
+**How it works and what it costs:** the booth sends each translated sentence through a free Google Firebase database (Spark plan, no card on file). The free plan allows about 100 phones connected at once, far more data than a weekly service uses. Database rules (`database.rules.json`) let anyone read the captions, but only a booth with the passcode can send them.
+
+**Better phone voices:** iPhone → Settings → Accessibility → Spoken Content → Voices → download an **Enhanced** or **Premium** voice in English or Spanish. Android → Settings → search "Text-to-speech" → Google engine → install voice data. Then pick it in the listener page's ⚙ settings.
+
 ## Optional: natural voices with ElevenLabs
 
 For a much more human voice (including your own cloned voice), the read-aloud can use ElevenLabs instead of Chrome's free voices. Captions stay free either way.

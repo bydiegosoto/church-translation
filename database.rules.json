@@ -1,0 +1,18 @@
+{
+  "rules": {
+    "live": {
+      ".read": true,
+      ".write": "auth != null && root.child('booths').child(auth.uid).val() === root.child('boothCode').val()",
+      "lines": {
+        "$id": {
+          ".validate": "newData.hasChildren(['lang', 'text']) && newData.child('text').isString() && newData.child('text').val().length < 2000"
+        }
+      }
+    },
+    "booths": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid && newData.val() === root.child('boothCode').val()"
+      }
+    }
+  }
+}
